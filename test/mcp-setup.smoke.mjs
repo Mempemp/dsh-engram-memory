@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { currentProjectFile, ensureMcpPackage, ensureMcpServer, harnessDir, mcpVersion, readCurrentProject, resolveNode, setupMcp, writeCurrentProject } from '../lib/mcp-setup.js'
+import { currentProjectFile, ensureMcpPackage, ensureMcpServer, harnessDir, mcpVersion, readCurrentProject, resolveRunner, setupMcp, writeCurrentProject } from '../lib/mcp-setup.js'
 
 let failed = 0
 function check(title, ok, extra = '') {
@@ -166,8 +166,8 @@ check('без харнесса — тихий no-op', setupMcp({}, { pluginDir: 
 check('каталог харнесса из APPDATA', harnessDir({}, { APPDATA: 'C:/Users/u/AppData/Roaming' }) === join('C:/Users/u/AppData/Roaming', 'dsh-desktop', 'harness'))
 check('DSH_HOME важнее APPDATA', harnessDir({}, { DSH_HOME: 'D:/harness', APPDATA: 'C:/x' }) === 'D:/harness')
 check('настройка важнее всего', harnessDir({ harnessDir: 'D:/mine' }, { DSH_HOME: 'D:/harness' }) === 'D:/mine')
-check('узел берётся из своей установки', resolveNode({}, { execPath: 'C:/dsh/node.exe' }) === 'C:/dsh/node.exe')
-check('узел можно задать настройкой', resolveNode({ nodePath: 'C:/custom/node.exe' }, { execPath: 'C:/DSH Desktop.exe' }) === 'C:/custom/node.exe')
+check('узел берётся из своей установки', resolveRunner({}, { execPath: 'C:/dsh/node.exe' }).command === 'C:/dsh/node.exe')
+check('узел можно задать настройкой', resolveRunner({ nodePath: 'C:/custom/node.exe' }, { execPath: 'C:/DSH Desktop.exe' }).command === 'C:/custom/node.exe')
 
 // Раскладка установки десктопа: с 0.10.0 узел лежит в app.asar.unpacked, прежний
 // путь внутрь архива ведёт в пустоту (по нему MCP-сервер не запускался).
@@ -177,15 +177,45 @@ const packedNode = join(packedRoot, 'resources', 'app.asar.unpacked', 'node_modu
 mkdirSync(dirname(packedNode), { recursive: true })
 writeFileSync(packedExe, 'x')
 writeFileSync(packedNode, 'x')
-check('узел берётся из app.asar.unpacked', resolveNode({}, { execPath: packedExe }) === packedNode, String(resolveNode({}, { execPath: packedExe })))
+check('узел берётся из app.asar.unpacked', resolveRunner({}, { execPath: packedExe }).command === packedNode, String(resolveRunner({}, { execPath: packedExe }).command))
 const oldRoot = join(root, 'desktop-old')
 const oldExe = join(oldRoot, 'DSH Desktop.exe')
 const oldNode = join(oldRoot, 'resources', 'app', 'node_modules', 'node', 'bin', 'node.exe')
 mkdirSync(dirname(oldNode), { recursive: true })
 writeFileSync(oldExe, 'x')
 writeFileSync(oldNode, 'x')
-check('прежняя установка без asar работает по-старому', resolveNode({}, { execPath: oldExe }) === oldNode, String(resolveNode({}, { execPath: oldExe })))
-check('ничего не нашлось — общий node из PATH', resolveNode({}, { execPath: join(root, 'desktop-empty', 'DSH Desktop.exe') }) === 'node')
+check('прежняя установка без asar работает по-старому', resolveRunner({}, { execPath: oldExe }).command === oldNode, String(resolveRunner({}, { execPath: oldExe }).command))
+check('ничего не нашлось — общий node из PATH', resolveRunner({}, { execPath: join(root, 'desktop-empty', 'DSH Desktop.exe') }).command === 'node')
+
+// С 0.11.0 отдельного узла в установке нет. Единственный узел — само приложение:
+// с ELECTRON_RUN_AS_NODE=1 оно работает узлом, поэтому флаг едет вместе с путём.
+const bareRoot = join(root, 'desktop-bare')
+const bareExe = join(bareRoot, 'DSH Desktop.exe')
+mkdirSync(bareRoot, { recursive: true })
+writeFileSync(bareExe, 'x')
+const bareRunner = resolveRunner({}, { execPath: bareExe })
+check('без отдельного узла сервер поднимает приложение', bareRunner.command === bareExe, JSON.stringify(bareRunner))
+check('приложение запускается в режиме узла', bareRunner.env?.ELECTRON_RUN_AS_NODE === '1', JSON.stringify(bareRunner))
+
+const bareHarness = join(root, 'harness-bare')
+mkdirSync(bareHarness, { recursive: true })
+check('запись с флагом легла в хранилище', ensureMcpServer(bareHarness, { runner: bareRunner, shimPath: realShim }).action === 'added')
+const bareEntry = JSON.parse(readFileSync(managerStore(bareHarness), 'utf8')).servers[0]
+check('флаг режима узла в записи сервера', bareEntry.command === bareExe && bareEntry.env?.ELECTRON_RUN_AS_NODE === '1', JSON.stringify(bareEntry))
+check('повтор с тем же узлом — ничего', ensureMcpServer(bareHarness, { runner: bareRunner, shimPath: realShim }).action === 'present')
+
+// Переход с 0.10.0 на 0.11.0: запись указывает на исчезнувший узел — она чинится
+// на приложение в режиме узла, а настройки человека (переменные, выключенность)
+// остаются.
+const movedStore = managerStore(bareHarness)
+writeFileSync(
+  movedStore,
+  JSON.stringify({ version: 1, servers: [{ name: 'engram', transport: 'stdio', command: join(root, 'desktop-gone', 'node.exe'), args: [realShim], enabled: false, env: { ENGRAM_TOOLS: 'agent' } }] }, null, 2)
+)
+check('запись с исчезнувшим узлом починена', ensureMcpServer(bareHarness, { runner: bareRunner, shimPath: realShim }).action === 'repaired')
+const movedEntry = JSON.parse(readFileSync(movedStore, 'utf8')).servers[0]
+check('чинится на приложение с флагом', movedEntry.command === bareExe && movedEntry.env?.ELECTRON_RUN_AS_NODE === '1', JSON.stringify(movedEntry))
+check('переменные человека сохранены', movedEntry.env?.ENGRAM_TOOLS === 'agent' && movedEntry.enabled === false, JSON.stringify(movedEntry))
 
 console.log('\n== полный проход ==')
 const freshHarness = join(root, 'harness-full')
