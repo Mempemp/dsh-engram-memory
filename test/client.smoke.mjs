@@ -193,13 +193,13 @@ const renderWithModels = (state, models, open = false) => {
       }
     }
   }
-  loaded.factory((name) => (name === 'react' ? makeReact([state, null, false, 0, '', models, open, false]) : name === 'react/jsx-runtime' ? { jsx, jsxs } : {})).apply(ctx)
+  loaded.factory((name) => (name === 'react' ? makeReact([state, null, false, 0, '', models, null, open, false]) : name === 'react/jsx-runtime' ? { jsx, jsxs } : {})).apply(ctx)
   return registrationLocal()
 }
 
 const tree = renderWith(stateWithWork)
 const text = texts(tree)
-check('кнопка названа «Обработать заметки»', text.includes('Обработать заметки'), text.slice(0, 200))
+check('кнопка названа «Обработать память»', text.includes('Обработать память'), text.slice(0, 200))
 check('видно, сколько заметок не обработано', text.includes('12') && text.includes('из 52 заметок ещё не сведены в выводы'), text)
 check('карточек-выводов указано число', text.includes('карточек-выводов: 5'), text)
 check('полоска заполнена по доле сведённых во всех проектах', barWidth(tree) === '76.9%', String(barWidth(tree)))
@@ -216,7 +216,7 @@ check('строка версии названа по-человечески', te
 check('у обоих полей есть подписи', texts(tree).includes('Проект') && texts(tree).includes('Модель'), text)
 check('список проектов закрыт, пока его не открыли', dropLists(tree).length === 1 && dropLists(tree).every((list) => list.props.hidden === true), String(dropLists(tree).length))
 check('закрытый список прячется правилом, а не одним атрибутом', source.includes('.pem-drop__list[hidden] { display: none; }'))
-check('цена нажатия показана до нажатия', text.includes('3 прохода · до 20 заметок за проход · ≈12 600 токенов'), text)
+check('цена нажатия показана до нажатия', text.includes('сведение: 3 прохода · до 20 заметок · ≈12 600 токенов'), text)
 check('вкладка не показывает сводку гигиены: человеку нужны очередь и кнопка, а не термины', text.includes('Гигиена:') === false && text.includes('усвоено выводами') === false, text.slice(0, 300))
 check('предел проходов назван коротко', text.includes('остаток — следующим нажатием'), text)
 check('выбор проекта есть, и по умолчанию — все', drops(tree).length === 1 && texts(drops(tree)[0]).includes('все проекты · 12'), texts(drops(tree)[0]))
@@ -271,7 +271,7 @@ const doneTree = renderWith({ ...stateWithWork, notes: { total: 12, processed: 1
 const doneText = texts(doneTree)
 check('при нуле необработанных сказано прямо', doneText.includes('все сведены в выводы'), doneText)
 check('выбор проекта остаётся и при пустой очереди', doneText.includes('все проекты · 0'), doneText)
-check('и кнопка заблокирована', buttons(doneTree).some((button) => button.props.disabled === true && button.props.title === 'Все заметки уже сведены в выводы'))
+check('и кнопка заблокирована', buttons(doneTree).some((button) => button.props.disabled === true && button.props.title === 'Всё уже прибрано: сведено, пар нет, старых усвоенных заметок нет'))
 
 // ── рендер: заметок нет ──────────────────────────────────────────────────────
 const emptyTree = renderWith({
@@ -288,12 +288,12 @@ check('пустая память объяснена', texts(emptyTree).includes(
 check('неподключённый сервер назван статусом', texts(emptyTree).includes('не подключён'), texts(emptyTree))
 check('без сервера лишних пояснений нет', texts(emptyTree).includes('не подключён') && !texts(emptyTree).includes('модель не сможет'), texts(emptyTree))
 check('если модель не выбрана — сказано прямо', texts(emptyTree).includes('не выбрана'), texts(emptyTree))
-check('без несведённых заметок цена не выдумывается', texts(emptyTree).includes('Несведённых заметок нет.'), texts(emptyTree))
+check('без несведённых заметок цена не выдумывается', texts(emptyTree).includes('Обрабатывать нечего: всё сведено, пар на разборе нет.'), texts(emptyTree))
 
 // ── рендер: ошибка прохода ───────────────────────────────────────────────────
 const errorTree = renderWith({ ...stateWithWork, job: { running: false, error: 'провайдер недоступен', report: null, saved: [] } })
 const errorText = texts(errorTree)
-check('ошибка показана там, где нажимали', errorText.includes('Обработать заметки не удалось') && errorText.includes('провайдер недоступен'), errorText)
+check('ошибка показана там, где нажимали', errorText.includes('Обработать память не удалось') && errorText.includes('провайдер недоступен'), errorText)
 
 // ── рендер: сервер объявлен, но не поднялся ──────────────────────────────────
 // «Запись в списке есть» и «сервер отвечает» — разные вещи: живое состояние
