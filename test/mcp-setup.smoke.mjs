@@ -68,6 +68,17 @@ const namedCall = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', 
 check('названный проект не перебивается', JSON.parse(shim.injectProject(namedCall, 'test-project')).params.arguments.project === 'otherproject')
 const searchCall = JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'mem_search', arguments: { query: 'x' } } })
 check('поиск проектом не сужается', shim.injectProject(searchCall, 'test-project') === searchCall)
+// 3.x: mem_update без expected_project движок отклоняет, поэтому прокладка
+// подставляет туда тот же проект, что и в запись.
+const updateCall = JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'mem_update', arguments: { id: 7, content: 'z' } } })
+const updated = JSON.parse(shim.injectProject(updateCall, 'test-project'))
+check('expected_project подставлен в правку', updated.params.arguments.expected_project === 'test-project' && updated.params.arguments.id === 7, shim.injectProject(updateCall, 'test-project'))
+check('в правку не подмешивается project', !('project' in updated.params.arguments), JSON.stringify(updated.params.arguments))
+check('в запись не подмешивается expected_project', !('expected_project' in injected.params.arguments), JSON.stringify(injected.params.arguments))
+const namedUpdate = JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'mem_update', arguments: { id: 8, expected_project: 'otherproject' } } })
+check('названный expected_project не перебивается', JSON.parse(shim.injectProject(namedUpdate, 'test-project')).params.arguments.expected_project === 'otherproject')
+check('поиск expected_project не получает', shim.injectProject(searchCall, 'test-project') === searchCall)
+check('без проекта правка не меняется', shim.injectProject(updateCall, null) === updateCall)
 const listCall = JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/list' })
 check('служебные сообщения проходят как есть', shim.injectProject(listCall, 'test-project') === listCall)
 check('строка не из JSON проходит как есть', shim.injectProject('не json', 'test-project') === 'не json')

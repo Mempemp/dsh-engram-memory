@@ -397,6 +397,7 @@ check('в правилах есть уровни памяти', (guidance?.text 
 check('секция не подменяет промпт целиком', guidance?.complete !== true)
 check('модели прямо сказано, что общий слой наполняет она', (guidance?.text ?? '').includes('Общий слой наполняешь только ты'))
 check('есть как поднять проектное правило в общий слой', (guidance?.text ?? '').includes('mem_update'))
+check('правка называет обязательный expected_project', (guidance?.text ?? '').includes('expected_project'), (guidance?.text ?? '').slice(0, 120))
 check('сказано про секреты', (guidance?.text ?? '').includes('секреты'))
 check('есть правило вытеснения, а не дублирования', (guidance?.text ?? '').includes('вытеснено'))
 check('модели сказано, что проект подставляется сам', (guidance?.text ?? '').includes('Проект записей подставляется сам'))

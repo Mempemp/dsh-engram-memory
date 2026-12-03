@@ -50,8 +50,15 @@ export function projectFromState(paths) {
 // искать по всей памяти, а не только по последней рабочей области.
 const WRITE_TOOLS = new Set(['mem_save', 'mem_save_prompt'])
 
+// С 3.x `mem_update` требует `expected_project` — имя проекта, которому
+// принадлежит запись (движок отвечает «expected_project does not match
+// observation owner», если оно чужое). Модель его обычно не знает: проект
+// подставлялся сам, поэтому прокладка берёт то же имя, что и для записи.
+const UPDATE_TOOLS = new Set(['mem_update'])
+
 /**
- * Подставляет проект в запись памяти, если модель его не назвала.
+ * Подставляет проект в запись памяти, если модель его не назвала, и
+ * `expected_project` в правку (`mem_update`) — там он с 3.x обязателен.
  *
  * Переменная окружения тут не помогает: она задана один раз при запуске, а
  * человек за сессию успевает поработать в другой области. Поэтому проект
@@ -68,10 +75,23 @@ export function injectProject(line, project) {
   }
   if (message?.method !== 'tools/call') return line
   const name = message.params?.name
-  if (typeof name !== 'string' || !WRITE_TOOLS.has(name)) return line
+  if (typeof name !== 'string') return line
   const args = message.params?.arguments
-  if (args !== null && typeof args === 'object' && typeof args.project === 'string' && args.project.trim() !== '') return line
-  return JSON.stringify({ ...message, params: { ...message.params, arguments: { ...(args ?? {}), project } } })
+  const current = args !== null && typeof args === 'object' ? args : {}
+  let next = current
+  let changed = false
+  if (WRITE_TOOLS.has(name) && (typeof current.project !== 'string' || current.project.trim() === '')) {
+    next = { ...next, project }
+    changed = true
+  }
+  // `expected_project` — про запись, а не про место разговора: чужое имя
+  // движок отклонит, поэтому без явного значения подставляем текущий проект.
+  if (UPDATE_TOOLS.has(name) && (typeof current.expected_project !== 'string' || current.expected_project.trim() === '')) {
+    next = { ...next, expected_project: project }
+    changed = true
+  }
+  if (!changed) return line
+  return JSON.stringify({ ...message, params: { ...message.params, arguments: next } })
 }
 
 function main() {
@@ -116,7 +136,7 @@ function main() {
 
   // Профиль инструментов задаётся аргументом, а не ENGRAM_TOOLS: переменная в
   // engram есть, но на список инструментов не влияет (проверено на v2.0.0).
-  // agent — 19 инструментов вместо 23, меньше схем в промпте.
+  // agent — 23 инструмента вместо 27 (в 2.2.x было 19 вместо 23).
   const args = ['mcp', `--tools=${config.tools || 'agent'}`]
   const child = spawn(exe, args, { env, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
   child.on('error', (error) => {
