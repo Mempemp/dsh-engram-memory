@@ -61,7 +61,10 @@ git-репозиториев в рабочем каталоге сервера �
 собирает сид (встроенный Node + `bin` из `package.json`), а нужные переменные ставит прокладка:
 
 - `ENGRAM_NO_UPDATE_CHECK=1` — апстрим иначе ходит на `api.github.com` при каждом запуске;
-- `engram mcp --tools=agent` — 23 инструмента вместо 27, меньше схем в промпте;
+- `engram mcp --tools=<набор>` — восемь инструментов вместо 23 в профиле `agent`; схемы в промпте
+  дешевле на ~4,8 тысячи токенов на запрос. Набор по умолчанию: `mem_save`, `mem_search`,
+  `mem_get_observation`, `mem_update`, `mem_context`, `mem_current_project`, `mem_pin`,
+  `mem_unpin`. Полные профили (`agent`, `admin`, `all`) включаются ключом `tools` в конфиге;
 - `ENGRAM_DATA_DIR`, `ENGRAM_PROJECT`, `ENGRAM_TIMEZONE` — только если заданы в конфиге.
 
 Профиль инструментов задаётся **аргументом**: переменная `ENGRAM_TOOLS` в engram есть, но
@@ -76,7 +79,7 @@ git-репозиториев в рабочем каталоге сервера �
 3. `engram-mcp.json` рядом с этим файлом
 
 ```json
-{ "dataDir": "C:\\Users\\me\\AppData\\Local\\DSH-1C\\engram", "project": "", "tools": "agent", "timezone": "UTC" }
+{ "dataDir": "C:\\Users\\me\\AppData\\Local\\DSH-1C\\engram", "project": "", "tools": "", "timezone": "UTC" }
 ```
 
 Если `dataDir` не задан, engram использует свой дефолт — `%USERPROFILE%\.engram\engram.db`.

@@ -12,6 +12,21 @@
 // и `probe_ws`. Имя берём из снимка, который пишет плагин (там, где человек
 // работал последний раз); явная настройка `project` в конфиге важнее.
 import { spawn } from 'node:child_process'
+
+// Набор инструментов по умолчанию. Полный agent-профиль движка — 23 инструмента и около 7,7
+// тысячи токенов схем в каждом запросе; модели из правил памяти нужны только эти восемь,
+// остальное (судья, ревью, консолидация, сессии) зовётся руками через CLI или включается
+// настройкой tools в engram-mcp.json.
+const DEFAULT_TOOLS = [
+  'mem_save',
+  'mem_search',
+  'mem_get_observation',
+  'mem_update',
+  'mem_context',
+  'mem_current_project',
+  'mem_pin',
+  'mem_unpin'
+].join(',')
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -137,7 +152,7 @@ function main() {
   // Профиль инструментов задаётся аргументом, а не ENGRAM_TOOLS: переменная в
   // engram есть, но на список инструментов не влияет (проверено на v2.0.0).
   // agent — 23 инструмента вместо 27 (в 2.2.x было 19 вместо 23).
-  const args = ['mcp', `--tools=${config.tools || 'agent'}`]
+  const args = ['mcp', `--tools=${config.tools || DEFAULT_TOOLS}`]
   const child = spawn(exe, args, { env, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
   child.on('error', (error) => {
     process.stderr.write(`engram-mcp: не запустился ${exe}: ${error.message}\n`)
