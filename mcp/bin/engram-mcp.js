@@ -13,10 +13,15 @@
 // работал последний раз); явная настройка `project` в конфиге важнее.
 import { spawn } from 'node:child_process'
 
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 // Набор инструментов по умолчанию. Полный agent-профиль движка — 23 инструмента и около 7,7
-// тысячи токенов схем в каждом запросе; модели из правил памяти нужны только эти восемь,
-// остальное (судья, ревью, консолидация, сессии) зовётся руками через CLI или включается
-// настройкой tools в engram-mcp.json.
+// тысячи токенов схем в каждом запросе; модели из правил памяти нужны десять: запись, поиск,
+// чтение, правка, контекст, проект, закрепление и разбор противоречий (`mem_judge`,
+// `mem_compare`). Остальное (сессии, консолидация, судья пачкой) включается настройкой `tools`
+// в engram-mcp.json.
 const DEFAULT_TOOLS = [
   'mem_save',
   'mem_search',
@@ -25,11 +30,10 @@ const DEFAULT_TOOLS = [
   'mem_context',
   'mem_current_project',
   'mem_pin',
-  'mem_unpin'
+  'mem_unpin',
+  'mem_judge',
+  'mem_compare'
 ].join(',')
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
