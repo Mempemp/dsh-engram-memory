@@ -107,14 +107,17 @@ function makeContext(config, options = {}) {
     // Менеджер MCP — необязательный источник правды о живой связи с сервером.
     // Заглушка повторяет его отчёт: состояние, инструменты, причина отказа.
     mcpManager: {
-      getStatus: (serverName) =>
-        serverName === 'engram'
-          ? {
-              status: options.mcpStatus ?? 'connected',
-              tools: options.mcpTools ?? [{ name: 'mem_save' }],
-              error: options.mcpError ?? ''
-            }
-          : undefined
+      list: () => [
+        {
+          name: 'engram',
+          configured: true,
+          status: {
+            state: options.mcpStatus ?? 'connected',
+            tools: options.mcpTools ?? [{ name: 'mem_save' }],
+            error: options.mcpError ?? ''
+          }
+        }
+      ]
     },
     inject: (services, callback) => {
       const missing = services.filter((service) => ctx[service] === undefined)

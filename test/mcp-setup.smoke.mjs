@@ -3,7 +3,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { currentProjectFile, ensureMcpPackage, ensureMcpServer, harnessDir, mcpVersion, readCurrentProject, resolveRunner, setupMcp, writeCurrentProject } from '../lib/mcp-setup.js'
+import { currentProjectFile, ensureMcpPackage, harnessDir, mcpVersion, prepareMcp, readCurrentProject, resolveRunner, writeCurrentProject } from '../lib/mcp-setup.js'
+import { ensureEngramRow, removeEngramRow, NATIVE_MCP_SERVER_ROW } from '../lib/mcp-row.js'
 
 let failed = 0
 function check(title, ok, extra = '') {
@@ -90,98 +91,80 @@ writeFileSync(shimConfig, JSON.stringify({ dataDir: 'D:/data' }), 'utf8')
 check('конфиг читается первым существующим путём', shim.readConfig([join(root, 'нет-такого.json'), shimConfig])?.dataDir === 'D:/data')
 check('конфига нет — пустой объект', JSON.stringify(shim.readConfig([join(root, 'нет-такого.json')])) === '{}')
 
-console.log('\n== объявление сервера ==')
-const managerStore = (base) => join(base, '@wingsky-1', 'dsh-mcp-manager', 'mcp.json')
-const legacyStore = (base) => join(base, 'dsh-mcp.json')
-const withManager = (base, version) => {
-  const dir = join(base, 'profiles', 'node_modules', '@wingsky-1', 'dsh-mcp-manager')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@wingsky-1/dsh-mcp-manager', version }))
-}
+console.log('\n== запись сервера для профиля ==')
+const installRoot = join(root, 'desktop-install')
+const installExe = join(installRoot, 'DSH Desktop.exe')
+mkdirSync(installRoot, { recursive: true })
+writeFileSync(installExe, 'x')
+const prepared = prepareMcp({}, { pluginDir: plugin, env: { DSH_HOME: harness }, execPath: installExe })
 const shimPath = join(packageDir, 'bin', 'engram-mcp.js')
-check('сервер объявлен', ensureMcpServer(harness, { nodePath: 'C:/node/node.exe', shimPath }).action === 'added')
-const configPath = managerStore(harness)
-const config = JSON.parse(readFileSync(configPath, 'utf8'))
-const entry = config.servers[0]
-check(
-  'запись полная и включена',
-  entry.name === 'engram' && entry.transport === 'stdio' && entry.command === 'C:/node/node.exe' && entry.args[0] === shimPath && entry.enabled === true,
-  JSON.stringify(entry)
-)
-check('запись легла туда, где её читает менеджер 0.2.5+', existsSync(configPath) && !existsSync(legacyStore(harness)))
-const before = readFileSync(configPath, 'utf8')
-check('повтор ничего не меняет', ensureMcpServer(harness, { nodePath: 'другой', shimPath: 'другой' }).action === 'present' && readFileSync(configPath, 'utf8') === before)
+check('prepareMcp вернул stdio-запись', prepared.entry?.transport === 'stdio' && prepared.entry?.command === installExe && prepared.entry?.args?.[0] === shimPath, JSON.stringify(prepared.entry))
+check('prepareMcp не создаёт старый mcp.json', !existsSync(join(harness, '@wingsky-1', 'dsh-mcp-manager', 'mcp.json')) && !existsSync(join(harness, 'dsh-mcp.json')))
+check('registerMcp: false — тихий отказ', prepareMcp({ registerMcp: false }, { pluginDir: plugin }).action === 'disabled')
+check('без харнесса — тихий no-op', prepareMcp({}, { pluginDir: plugin, env: {} }).action === 'no-harness')
 
-writeFileSync(
-  configPath,
-  JSON.stringify({ version: 1, servers: [{ name: 'engram', transport: 'stdio', command: 'C:/mine/node.exe', args: ['C:/mine/shim.js'], enabled: false }] }, null, 2)
-)
-const mine = readFileSync(configPath, 'utf8')
-check('настройка человека не переписывается', ensureMcpServer(harness, { nodePath: 'чужой', shimPath: 'чужой' }).action === 'present' && readFileSync(configPath, 'utf8') === mine)
-check('и в ней не появилось наших путей', !readFileSync(configPath, 'utf8').includes('чужой'))
+class FakeEditor {
+  constructor() {
+    this.rows = []
+    this.inserts = 0
+    this.edits = 0
+    this.removes = 0
+  }
+  configuration() {
+    return this.rows.map((row) => ({ entry: row, inserted: row.inserted !== false }))
+  }
+  entries() {
+    return this.rows
+  }
+  async insert({ id, name, config }) {
+    this.inserts += 1
+    this.rows.push({ options: { id, name, config }, disabled: false })
+  }
+  async editRow(entry, change) {
+    this.edits += 1
+    entry.options.config = change(entry.options.config)
+  }
+  async remove(entry) {
+    this.removes += 1
+    const index = this.rows.indexOf(entry)
+    if (index >= 0) this.rows.splice(index, 1)
+  }
+}
 
-// Запись, оставшаяся от прежней установки: узел лежал внутри app.asar, файла по
-// этому пути больше нет — сервер не поднимался, а в списке он «есть». Запуск
-// чиним, остальные поля записи (выключенность, свой профиль инструментов) — нет.
-const realNode = join(root, 'node.exe')
-const realShim = join(root, 'shim.js')
-writeFileSync(realNode, 'fake-node')
-writeFileSync(realShim, 'fake-shim')
-writeFileSync(
-  configPath,
-  JSON.stringify({ version: 1, servers: [{ name: 'engram', transport: 'stdio', command: 'C:/DSH Desktop/resources/app/node_modules/node/bin/node.exe', args: ['C:/old/shim.js'], enabled: false, env: { ENGRAM_TOOLS: 'agent' } }] }, null, 2)
-)
-const repaired = ensureMcpServer(harness, { nodePath: realNode, shimPath: realShim })
-const fixed = JSON.parse(readFileSync(configPath, 'utf8')).servers[0]
-check('протухший путь запуска починен', repaired.action === 'repaired' && fixed.command === realNode && fixed.args[0] === realShim, JSON.stringify(repaired))
-check('остальные поля записи сохранены', fixed.enabled === false && fixed.env?.ENGRAM_TOOLS === 'agent', JSON.stringify(fixed))
-check('после починки запись считается рабочей', ensureMcpServer(harness, { nodePath: realNode, shimPath: realShim }).action === 'present')
+const editor = new FakeEditor()
+let result = await ensureEngramRow(editor, 'engram', prepared.entry)
+check('строка engram добавлена', result.ok && result.action === 'added' && result.id === 'mcp-server-engram', JSON.stringify(result))
+check('модуль строки — менеджер MCP', editor.rows[0]?.options?.name === NATIVE_MCP_SERVER_ROW)
+check('в конфиге serverName, command и args', editor.rows[0]?.options?.config?.serverName === 'engram' && editor.rows[0]?.options?.config?.command === installExe && editor.rows[0]?.options?.config?.args?.[0] === shimPath, JSON.stringify(editor.rows[0]?.options?.config))
+check('лишних полей нет', !('enabled' in (editor.rows[0]?.options?.config ?? {})) && !('name' in (editor.rows[0]?.options?.config ?? {})))
 
-writeFileSync(configPath, JSON.stringify({ version: 1, servers: [{ name: 'engram', transport: 'stdio', command: 'C:/нет/узла.exe', args: ['C:/нет/шим.js'], enabled: true }] }, null, 2))
-const untouched = readFileSync(configPath, 'utf8')
-check('без рабочей замены запись не трогается', ensureMcpServer(harness, { nodePath: 'чужой', shimPath: 'чужой' }).action === 'present' && readFileSync(configPath, 'utf8') === untouched)
+result = await ensureEngramRow(editor, 'engram', prepared.entry)
+check('повтор без изменений ничего не пишет', result.ok && result.action === 'unchanged' && editor.edits === 0, JSON.stringify(result))
 
-writeFileSync(configPath, JSON.stringify({ version: 1, servers: [{ name: 'rlm', transport: 'streamable-http', url: 'http://127.0.0.1:9330/mcp' }] }, null, 2))
-check('к чужому конфигу сервер добавляется', ensureMcpServer(harness, { nodePath: 'n', shimPath: 's' }).action === 'added')
-check('бэкап конфига сделан', readdirSync(join(harness, '@wingsky-1', 'dsh-mcp-manager')).some((file) => file.startsWith('mcp.json.bak-')), readdirSync(join(harness, '@wingsky-1', 'dsh-mcp-manager')).join(', '))
-const merged = JSON.parse(readFileSync(configPath, 'utf8'))
-check('чужой сервер на месте', merged.servers.length === 2 && merged.servers[0].name === 'rlm' && merged.servers[1].name === 'engram')
+editor.rows[0].disabled = true
+const moved = { ...prepared.entry, command: 'D:/new/DSH Desktop.exe' }
+result = await ensureEngramRow(editor, 'engram', moved)
+check('смена пути обновляет строку', result.ok && result.action === 'updated' && editor.rows[0]?.options?.config?.command === 'D:/new/DSH Desktop.exe', JSON.stringify(result))
+check('выключенная человеком строка остаётся выключенной', editor.rows[0]?.disabled === true)
 
-console.log('\n== раскладка хранилища менеджера ==')
-const legacyHarness = join(root, 'harness-legacy')
-mkdirSync(legacyHarness, { recursive: true })
-writeFileSync(legacyStore(legacyHarness), JSON.stringify({ version: 1, servers: [{ name: 'чужой', transport: 'stdio', command: 'x' }] }, null, 2))
-check('файл-предшественник на диске: пишем в него', ensureMcpServer(legacyHarness, { nodePath: 'n', shimPath: 's' }).action === 'added' && readFileSync(legacyStore(legacyHarness), 'utf8').includes('engram') && !existsSync(managerStore(legacyHarness)))
-check('чужая запись в нём сохранена', JSON.parse(readFileSync(legacyStore(legacyHarness), 'utf8')).servers.some((item) => item.name === 'чужой'))
+editor.rows.push({ options: { id: 'mcp-server-engram', name: NATIVE_MCP_SERVER_ROW, config: { serverName: 'other', transport: 'stdio', command: 'x', args: [] } }, disabled: false })
+result = await ensureEngramRow(editor, 'other2', { transport: 'stdio', command: 'y', args: [] })
+check('занятый id обходится суффиксом', result.ok && result.id === 'mcp-server-other2', JSON.stringify(result))
 
-const movedHarness = join(root, 'harness-moved')
-mkdirSync(join(movedHarness, '@wingsky-1', 'dsh-mcp-manager'), { recursive: true })
-writeFileSync(managerStore(movedHarness), JSON.stringify({ version: 1, servers: [] }, null, 2))
-writeFileSync(legacyStore(movedHarness), JSON.stringify({ version: 1, servers: [{ name: 'остаток', transport: 'stdio', command: 'x' }] }, null, 2))
-check('менеджер уже перенёс список: пишем в его файл', ensureMcpServer(movedHarness, { nodePath: 'n', shimPath: 's' }).action === 'added' && readFileSync(managerStore(movedHarness), 'utf8').includes('engram'))
-check('файл-предшественник не тронут', readFileSync(legacyStore(movedHarness), 'utf8').includes('остаток'))
+editor.rows.push({ options: { id: 'bundle-row', name: NATIVE_MCP_SERVER_ROW, config: { serverName: 'bundle-srv', transport: 'stdio', command: 'x', args: [] } }, disabled: false, inserted: false })
+result = await removeEngramRow(editor, 'bundle-srv')
+check('унаследованная строка не удаляется', result.ok && result.action === 'inherited' && editor.rows.some((row) => row.options.id === 'bundle-row'), JSON.stringify(result))
 
-const oldManagerHarness = join(root, 'harness-old-manager')
-mkdirSync(oldManagerHarness, { recursive: true })
-withManager(oldManagerHarness, '0.2.4')
-check('менеджер 0.2.4: пишем в файл, который он читает', ensureMcpServer(oldManagerHarness, { nodePath: 'n', shimPath: 's' }).action === 'added' && readFileSync(legacyStore(oldManagerHarness), 'utf8').includes('engram') && !existsSync(managerStore(oldManagerHarness)))
-
-const newManagerHarness = join(root, 'harness-new-manager')
-mkdirSync(newManagerHarness, { recursive: true })
-withManager(newManagerHarness, '0.2.7')
-check('менеджер 0.2.7 без своей папки: пишем в новую раскладку', ensureMcpServer(newManagerHarness, { nodePath: 'n', shimPath: 's' }).action === 'added' && readFileSync(managerStore(newManagerHarness), 'utf8').includes('engram') && !existsSync(legacyStore(newManagerHarness)))
+result = await removeEngramRow(editor, 'engram')
+check('строка engram удаляется', result.ok && result.action === 'removed' && !editor.rows.some((row) => row.options.config.serverName === 'engram'), JSON.stringify(result))
 
 console.log('\n== выключатели и поиск каталогов ==')
-check('registerMcp: false — тихий отказ', setupMcp({ registerMcp: false }, { pluginDir: plugin }).action === 'disabled')
-check('без харнесса — тихий no-op', setupMcp({}, { pluginDir: plugin, env: {} }).action === 'no-harness')
 check('каталог харнесса из APPDATA', harnessDir({}, { APPDATA: 'C:/Users/u/AppData/Roaming' }) === join('C:/Users/u/AppData/Roaming', 'dsh-desktop', 'harness'))
 check('DSH_HOME важнее APPDATA', harnessDir({}, { DSH_HOME: 'D:/harness', APPDATA: 'C:/x' }) === 'D:/harness')
 check('настройка важнее всего', harnessDir({ harnessDir: 'D:/mine' }, { DSH_HOME: 'D:/harness' }) === 'D:/mine')
 check('узел берётся из своей установки', resolveRunner({}, { execPath: 'C:/dsh/node.exe' }).command === 'C:/dsh/node.exe')
 check('узел можно задать настройкой', resolveRunner({ nodePath: 'C:/custom/node.exe' }, { execPath: 'C:/DSH Desktop.exe' }).command === 'C:/custom/node.exe')
 
-// Раскладка установки десктопа: с 0.10.0 узел лежит в app.asar.unpacked, прежний
-// путь внутрь архива ведёт в пустоту (по нему MCP-сервер не запускался).
 const packedRoot = join(root, 'desktop-packed')
 const packedExe = join(packedRoot, 'DSH Desktop.exe')
 const packedNode = join(packedRoot, 'resources', 'app.asar.unpacked', 'node_modules', 'node', 'bin', 'node.exe')
@@ -189,17 +172,7 @@ mkdirSync(dirname(packedNode), { recursive: true })
 writeFileSync(packedExe, 'x')
 writeFileSync(packedNode, 'x')
 check('узел берётся из app.asar.unpacked', resolveRunner({}, { execPath: packedExe }).command === packedNode, String(resolveRunner({}, { execPath: packedExe }).command))
-const oldRoot = join(root, 'desktop-old')
-const oldExe = join(oldRoot, 'DSH Desktop.exe')
-const oldNode = join(oldRoot, 'resources', 'app', 'node_modules', 'node', 'bin', 'node.exe')
-mkdirSync(dirname(oldNode), { recursive: true })
-writeFileSync(oldExe, 'x')
-writeFileSync(oldNode, 'x')
-check('прежняя установка без asar работает по-старому', resolveRunner({}, { execPath: oldExe }).command === oldNode, String(resolveRunner({}, { execPath: oldExe }).command))
-check('ничего не нашлось — общий node из PATH', resolveRunner({}, { execPath: join(root, 'desktop-empty', 'DSH Desktop.exe') }).command === 'node')
 
-// С 0.11.0 отдельного узла в установке нет. Единственный узел — само приложение:
-// с ELECTRON_RUN_AS_NODE=1 оно работает узлом, поэтому флаг едет вместе с путём.
 const bareRoot = join(root, 'desktop-bare')
 const bareExe = join(bareRoot, 'DSH Desktop.exe')
 mkdirSync(bareRoot, { recursive: true })
@@ -208,32 +181,13 @@ const bareRunner = resolveRunner({}, { execPath: bareExe })
 check('без отдельного узла сервер поднимает приложение', bareRunner.command === bareExe, JSON.stringify(bareRunner))
 check('приложение запускается в режиме узла', bareRunner.env?.ELECTRON_RUN_AS_NODE === '1', JSON.stringify(bareRunner))
 
-const bareHarness = join(root, 'harness-bare')
-mkdirSync(bareHarness, { recursive: true })
-check('запись с флагом легла в хранилище', ensureMcpServer(bareHarness, { runner: bareRunner, shimPath: realShim }).action === 'added')
-const bareEntry = JSON.parse(readFileSync(managerStore(bareHarness), 'utf8')).servers[0]
-check('флаг режима узла в записи сервера', bareEntry.command === bareExe && bareEntry.env?.ELECTRON_RUN_AS_NODE === '1', JSON.stringify(bareEntry))
-check('повтор с тем же узлом — ничего', ensureMcpServer(bareHarness, { runner: bareRunner, shimPath: realShim }).action === 'present')
-
-// Переход с 0.10.0 на 0.11.0: запись указывает на исчезнувший узел — она чинится
-// на приложение в режиме узла, а настройки человека (переменные, выключенность)
-// остаются.
-const movedStore = managerStore(bareHarness)
-writeFileSync(
-  movedStore,
-  JSON.stringify({ version: 1, servers: [{ name: 'engram', transport: 'stdio', command: join(root, 'desktop-gone', 'node.exe'), args: [realShim], enabled: false, env: { ENGRAM_TOOLS: 'agent' } }] }, null, 2)
-)
-check('запись с исчезнувшим узлом починена', ensureMcpServer(bareHarness, { runner: bareRunner, shimPath: realShim }).action === 'repaired')
-const movedEntry = JSON.parse(readFileSync(movedStore, 'utf8')).servers[0]
-check('чинится на приложение с флагом', movedEntry.command === bareExe && movedEntry.env?.ELECTRON_RUN_AS_NODE === '1', JSON.stringify(movedEntry))
-check('переменные человека сохранены', movedEntry.env?.ENGRAM_TOOLS === 'agent' && movedEntry.enabled === false, JSON.stringify(movedEntry))
-
 console.log('\n== полный проход ==')
-const freshHarness = join(root, 'harness-full')
+const freshHarness = join(root, 'harness-fresh')
 mkdirSync(freshHarness, { recursive: true })
-const full = setupMcp({}, { pluginDir: plugin, env: { DSH_HOME: freshHarness }, execPath: 'C:/dsh/node.exe' })
-check('полный проход раскладывает половину и объявляет сервер', full.server.action === 'added' && full.package.action === 'copied', JSON.stringify(full))
-check('на втором проходе — ничего', setupMcp({}, { pluginDir: plugin, env: { DSH_HOME: freshHarness }, execPath: 'C:/dsh/node.exe' }).server.action === 'present')
+const full = prepareMcp({}, { pluginDir: plugin, env: { DSH_HOME: freshHarness }, execPath: bareExe })
+check('prepareMcp раскладывает половину и отдаёт запись', full.package?.action === 'copied' && full.entry?.command === bareExe && full.entry?.env?.ELECTRON_RUN_AS_NODE === '1', JSON.stringify(full.entry))
+const second = prepareMcp({}, { pluginDir: plugin, env: { DSH_HOME: freshHarness }, execPath: bareExe })
+check('на втором проходе пакет не копируется', second.package?.action === 'current')
 
 console.log(failed === 0 ? '\nвсе проверки прошли' : `\nпровалено проверок: ${failed}`)
 process.exit(failed === 0 ? 0 : 1)
